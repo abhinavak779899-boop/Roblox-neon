@@ -1,0 +1,78 @@
+name: Render Abhi Moving Town 3D Storyboard (22 Frames)
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_name:
+        description: "Root ZIP archive filename to unpack and render"
+        required: true
+        default: "abhi-moving-town-v65-real3d-22frames.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  render-3d-storyboard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Playwright, Pillow & FFmpeg
+        run: |
+          python -m pip install --upgrade pip
+          pip install playwright pillow
+          playwright install --with-deps chromium
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Unpack archive into work/
+        env:
+          ZIP_NAME: ${{ inputs.zip_name }}
+        run: |
+          rm -rf work
+          mkdir -p work
+          if [ -f "$ZIP_NAME" ]; then
+            echo "Unpacking $ZIP_NAME into work/..."
+            unzip -q "$ZIP_NAME" -d work
+          elif [ -f "storyboard_3d.html" ]; then
+            echo "Archive not found, using unpacked repo files..."
+            cp -r storyboard_3d.html projects scripts assets work/ 2>/dev/null || true
+          else
+            echo "ERROR: Neither '$ZIP_NAME' nor 'storyboard_3d.html' found in repo root."
+            ls -la
+            exit 1
+          fi
+
+          # Optional: copy any Telugu voiceover uploaded in repo root or assets/audio/
+          mkdir -p work/assets/audio
+          for ext in mp3 wav m4a aac; do
+            cp *."$ext" work/assets/audio/ 2>/dev/null || true
+            cp assets/audio/*."$ext" work/assets/audio/ 2>/dev/null || true
+          done
+
+          test -f work/scripts/render_3d_storyboard.py
+          test -f work/storyboard_3d.html
+
+      - name: Pre-Flight Syntax & Helper Gate
+        working-directory: work
+        run: |
+          python scripts/syntax_gate.py
+
+      - name: Headless WebGL SwiftShader Render (22 Frames + Collage + Optional MP4)
+        working-directory: work
+        run: |
+          python scripts/render_3d_storyboard.py
+          ls -la out/
+          ls -la out/stills/
+
+      - name: Upload Rendered Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: abhi-moving-town-real3d-frames-run-${{ github.run_number }}
+          path: work/out/**
+          if-no-files-found: error
