@@ -1,0 +1,146 @@
+name: Render Abhi Moving Town 3D Animated Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      render_mode:
+        description: "full_video (real moving 3D MP4) or frames_only (22 stills)"
+        required: true
+        type: choice
+        default: "full_video"
+        options:
+          - full_video
+          - frames_only
+      render_fps:
+        description: "3D WebGL animation FPS (15 = fast & smooth, 24/30 = ultra smooth)"
+        required: true
+        type: choice
+        default: "15"
+        options:
+          - "12"
+          - "15"
+          - "20"
+          - "24"
+          - "30"
+      render_res:
+        description: "Internal 3D render resolution (always upscaled cleanly to 1080x1920 MP4)"
+        required: true
+        type: choice
+        default: "720x1280"
+        options:
+          - 720x1280
+          - 1080x1920
+      zip_name:
+        description: "ZIP archive filename in repo root (auto-detects latest if renamed)"
+        required: false
+        default: "abhi-moving-town-v66-real3d-animated.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  render-animated-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Playwright, Pillow & FFmpeg
+        run: |
+          python -m pip install --upgrade pip
+          pip install playwright pillow
+          playwright install --with-deps chromium
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          ffmpeg -version | head -n 1
+
+      - name: Unpack project & locate Telugu audio
+        shell: bash
+        env:
+          ZIP_NAME: ${{ inputs.zip_name }}
+          RENDER_MODE: ${{ inputs.render_mode }}
+        run: |
+          rm -rf work
+          mkdir -p work
+
+          TARGET_ZIP=""
+          if [ -n "$ZIP_NAME" ] && [ -f "$ZIP_NAME" ]; then
+            TARGET_ZIP="$ZIP_NAME"
+          else
+            TARGET_ZIP=$(ls -1t abhi-moving-town*.zip 2>/dev/null | head -n 1 || true)
+          fi
+
+          if [ -n "$TARGET_ZIP" ]; then
+            echo "Unpacking archive: $TARGET_ZIP"
+            unzip -q "$TARGET_ZIP" -d work
+          elif [ -f "storyboard_3d.html" ]; then
+            echo "No ZIP found; using unpacked files in repository root."
+            cp -r storyboard_3d.html projects scripts assets work/ 2>/dev/null || true
+          else
+            echo "ERROR: No abhi-moving-town*.zip or storyboard_3d.html found in repo root."
+            ls -la
+            exit 1
+          fi
+
+          mkdir -p work/assets/audio
+          find . -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.aac" \) -exec cp -f {} work/assets/audio/ \;
+          if [ -d "assets/audio" ]; then
+            find assets/audio -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.aac" \) -exec cp -f {} work/assets/audio/ \;
+          fi
+
+          echo "Files inside work/assets/audio/:"
+          ls -la work/assets/audio/
+
+          if [ "$RENDER_MODE" = "full_video" ]; then
+            AUDIO_COUNT=$(find work/assets/audio -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.aac" \) | wc -l)
+            if [ "$AUDIO_COUNT" -eq 0 ]; then
+              echo "ERROR: No Telugu audio file found for full_video mode."
+              exit 1
+            fi
+          fi
+
+          test -f work/scripts/render_3d_video.py
+          test -f work/storyboard_3d.html
+          test -f work/projects/abhi-moving-town/story.json
+
+      - name: Pre-Flight Syntax & Helper Gate
+        working-directory: work
+        run: python scripts/syntax_gate.py
+
+      - name: Render Real 3D Animated Video & Key Frames
+        working-directory: work
+        shell: bash
+        env:
+          RENDER_MODE: ${{ inputs.render_mode }}
+          RENDER_FPS: ${{ inputs.render_fps }}
+          RENDER_RES: ${{ inputs.render_res }}
+        run: |
+          if [ "$RENDER_MODE" = "full_video" ]; then
+            python scripts/render_3d_video.py --mode video --fps "$RENDER_FPS" --res "$RENDER_RES"
+          else
+            python scripts/render_3d_video.py --mode frames --res 1080x1920
+          fi
+          ls -lh out/
+
+      - name: Upload Animated 3D Video MP4
+        if: inputs.render_mode == 'full_video'
+        uses: actions/upload-artifact@v4
+        with:
+          name: abhi-moving-town-animated-mp4-run-${{ github.run_number }}
+          path: work/out/abhi_moving_town_short.mp4
+          if-no-files-found: error
+
+      - name: Upload Key Frames & Collage Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: abhi-moving-town-keyframes-run-${{ github.run_number }}
+          path: |
+            work/out/stills/**
+            work/out/storyboard_22_real3d_collage.png
+            work/out/moving_town_22_real3d_frames.zip
+          if-no-files-found: error
